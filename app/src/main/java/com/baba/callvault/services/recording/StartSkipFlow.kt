@@ -25,6 +25,7 @@ internal class StartSkipFlow<V>(
     private val now: () -> Long,
     private val confirmDelayMs: Long = CONFIRM_DELAY_MS,
     private val heartbeatMs: Long = HEARTBEAT_MS,
+    private val keepsSkip: (read: V, pkg: String) -> Boolean = { _, _ -> false }, // patch: sticky-excluded-skip
 ) {
     enum class Purpose { R1, R2, WATCH }
 
@@ -109,7 +110,7 @@ internal class StartSkipFlow<V>(
     }
 
     private fun afterWatch(read: V, skipPkg: String?): List<Step<V>> {
-        if (skipPkg == null || skipPkg != candidate) {
+        if ((skipPkg == null || skipPkg != candidate) && !keepsSkip(read, candidate.orEmpty())) { // patch: sticky-excluded-skip
             phase = Phase.DONE
             changePending = false
             return listOf(Step.CancelHeartbeat, Step.Reverse(read))

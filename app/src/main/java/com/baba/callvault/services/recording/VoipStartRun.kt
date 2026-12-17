@@ -72,7 +72,7 @@ internal class VoipStartRun(
         fun startCompletedLate(run: VoipStartRun) = Unit
     }
 
-    private val flow = StartSkipFlow<CallAppIdentity.Verdict>(now)
+    private val flow = StartSkipFlow<CallAppIdentity.Verdict>(now, keepsSkip = StickyExcludedSkip::keeps) // patch: sticky-excluded-skip
 
     @Volatile var ended = false
         private set
