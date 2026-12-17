@@ -26,6 +26,7 @@ A patch is a **test** commit that fails on upstream (reproduces the bug) and a *
 | Patch | Upstream issue | Why |
 |---|---|---|
 | `hyperos-mode-owner` | [#101](https://github.com/madkongo/CallVault/issues/101) | HyperOS prints no `mAudioModeOwner`, so switched-off apps were recorded |
+| `sticky-excluded-skip` | none (personal behavior) | Once an excluded app's call is skipped, a skip-watch read reverses it only on evidence of another app (ChatGPT drops its capture before its player at hang-up). Logic in `StickyExcludedSkip.kt`; upstream files carry three `// patch: sticky-excluded-skip` hook lines |
 
 ## What the workflow does (daily, or Actions → Patched release → Run)
 
