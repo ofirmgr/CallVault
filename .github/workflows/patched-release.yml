@@ -1,0 +1,147 @@
+# Personal build: the latest upstream CallVault release + the patch stack on branch `patched`, signed with my key,
+# published as a Release of this fork (Obtainium installs from there). See README.md.
+name: Patched release
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, ~05:17/06:17 Israel time
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if this upstream tag + patch stack was already released"
+        type: boolean
+        default: false
+      upstream_tag:
+        description: "Build on this upstream tag instead of the latest release (optional)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: patched-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: madkongo/CallVault
+  FORK_REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout pipeline scripts
+        uses: actions/checkout@v6
+        with:
+          ref: pipeline
+          path: pipeline
+
+      - name: Checkout patch stack
+        uses: actions/checkout@v6
+        with:
+          ref: patched
+          path: src
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Fetch upstream tags
+        working-directory: src
+        run: |
+          git remote add upstream "https://github.com/$UPSTREAM_REPO.git"
+          git fetch -q upstream --tags --force
+          git fetch -q origin patched:refs/remotes/origin/patched
+          git config user.name "patched-release bot"
+          git config user.email "patched-release@users.noreply.github.com"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Install the NDK and CMake the patch stack pins
+        working-directory: src
+        run: ../pipeline/scripts/install-ndk.sh
+
+      - name: Rebuild the patch stack on the upstream release
+        id: apply
+        working-directory: src
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+          FORCE_UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          set +e
+          ../pipeline/scripts/apply-patches.sh
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Install the NDK and CMake the upstream release pins
+        if: steps.apply.outputs.status == '0' && steps.apply.outputs.skip == 'false'
+        working-directory: src
+        run: ../pipeline/scripts/install-ndk.sh
+
+      - name: Build and sign the release APK
+        if: steps.apply.outputs.status == '0' && steps.apply.outputs.skip == 'false'
+        working-directory: src
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          export KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          ./gradlew --no-daemon --console=plain :app:assembleRelease
+          rm -f "$KEYSTORE_FILE"
+          apk="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          cp "$apk" "$RUNNER_TEMP/CallVault-${{ steps.apply.outputs.release_tag }}.apk"
+
+      - name: Publish the release
+        if: steps.apply.outputs.status == '0' && steps.apply.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.apply.outputs.release_tag }}
+          UP: ${{ steps.apply.outputs.upstream_tag }}
+          APPLIED: ${{ steps.apply.outputs.applied }}
+          DROPPED: ${{ steps.apply.outputs.dropped }}
+          BUILT: ${{ steps.apply.outputs.built_sha }}
+        run: |
+          {
+            echo "Upstream: [$UP](https://github.com/$UPSTREAM_REPO/releases/tag/$UP)"
+            echo "Built from commit \`$BUILT\` (not pushed; reproduce with scripts/apply-patches.sh)."
+            echo; echo "Applied:"; tr '|' '\n' <<< "$APPLIED" | sed '/^$/d; s/^/- /'
+            if [ -n "$DROPPED" ]; then echo; echo "Dropped (fixed upstream):"; tr '|' '\n' <<< "$DROPPED" | sed '/^$/d; s/^/- /'; fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$RUNNER_TEMP"/CallVault-*.apk --repo "$FORK_REPO" --target pipeline \
+            --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Tell me a patch is no longer needed
+        if: steps.apply.outputs.status == '0' && steps.apply.outputs.dropped != ''
+        env:
+          UP: ${{ steps.apply.outputs.upstream_tag }}
+          DROPPED: ${{ steps.apply.outputs.dropped }}
+        run: |
+          body="$(printf 'Upstream %s fixes these; their fixes were left out of the build (the tests stay):\n\n%s\n\nRemove the fix commits from branch \`patched\` when convenient.' "$UP" "$(tr '|' '\n' <<< "$DROPPED" | sed '/^$/d; s/^/- /')")"
+          gh issue create --repo "$FORK_REPO" --title "Patch no longer needed on $UP" --body "$body"
+
+      - name: Ask for help (conflict or failing patch test)
+        if: steps.apply.outputs.status == '2'
+        env:
+          UP: ${{ steps.apply.outputs.upstream_tag }}
+          CONFLICT: ${{ steps.apply.outputs.conflict }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Patch stack needs attention on $UP"
+          if gh issue list --repo "$FORK_REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then exit 0; fi
+          gh issue create --repo "$FORK_REPO" --title "$title" \
+            --body "$(printf 'The patch stack could not be rebuilt on %s.\n\nConflict: %s\n\nRun: %s\n\nNo release was published; the phone keeps the last build.' "$UP" "${CONFLICT:-none (a patch test failed)}" "$RUN_URL")"
+          exit 1
+
+      - name: Fail on an unexpected error
+        if: steps.apply.outputs.status != '0' && steps.apply.outputs.status != '2'
+        run: exit 1
