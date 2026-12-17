@@ -8,7 +8,7 @@ pkgs=()
 [ -n "$cmake" ] && [ ! -d "$ANDROID_HOME/cmake/$cmake" ] && pkgs+=("cmake;$cmake")
 if [ ${#pkgs[@]} -gt 0 ]; then
   echo "Installing ${pkgs[*]}"
-  yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "${pkgs[@]}" > /dev/null
+  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "${pkgs[@]}" > /dev/null
 else
   echo "NDK ${ndk:-?} / CMake ${cmake:-?} already present"
 fi
