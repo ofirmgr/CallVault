@@ -27,6 +27,7 @@ A patch is a **test** commit that fails on upstream (reproduces the bug) and a *
 |---|---|---|
 | `hyperos-mode-owner` | [#101](https://github.com/madkongo/CallVault/issues/101) | HyperOS prints no `mAudioModeOwner`, so switched-off apps were recorded |
 | `sticky-excluded-skip` | none (personal behavior) | Once an excluded app's call is skipped, a skip-watch read reverses it only on evidence of another app (ChatGPT drops its capture before its player at hang-up). Logic in `StickyExcludedSkip.kt`; upstream files carry three `// patch: sticky-excluded-skip` hook lines |
+| `early-excluded-hold` | none (personal behavior) | When the first read sees no capture or player yet but an excluded app owns the call mode (ChatGPT, 2026-12-20), the start holds and re-reads instead of recording at once; two CONFIRMED reads skip, any other app's audio records. Logic in `EarlyModeOwner.kt` (recorder) and `EarlyExcludedHold.kt` (app); upstream files carry `// patch: early-excluded-hold` hook lines |
 
 ## What the workflow does (daily, or Actions → Patched release → Run)
 
